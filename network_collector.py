@@ -13,6 +13,7 @@ import os
 import random
 import time
 import uuid
+import requests
 from datetime import datetime, timezone
 # from configenv import s3, BUCKET_RAW, BUCKET_TRUSTED, BUCKET_CURATED, cursor
 
@@ -28,6 +29,7 @@ DB_PASSWORD = os.getenv("DB_PASSWORD")
 
 BUCKET_RAW = os.getenv("BUCKET_RAW") or os.getenv("AWS_BUCKET_RAW") or os.getenv("AWS_BUCKET_BRONZE")
 S3_ENDPOINT = os.getenv("S3_ENDPOINT")
+LAMBDA_ENDPOINT = os.getenv("LAMBDA_URL")
 AWS_REGION = os.getenv("AWS_DEFAULT_REGION")
 # optional: number of events to emit and exit (0 = run forever)
 NUM_EVENTS = int(os.getenv("NUM_EVENTS", "0"))
@@ -116,6 +118,24 @@ def salvar_no_bucket(s3, registro, use_local=False, local_dir=LOCAL_BUCKET_DIR):
                 pass
     return chave
 
+def gerar_chave():
+    agora = datetime.now(timezone.utc)
+    return (
+        f"medicoes/ano={agora:%Y}/mes={agora:%m}/dia={agora:%d}/"
+        f"{agora:%H%M%S}_{uuid.uuid4().hex[:8]}.json"
+    )
+
+
+def enviar_para_lambda(registro):
+    chave = gerar_chave()
+    resposta = requests.post(
+        LAMBDA_ENDPOINT,
+        params={"filename": chave}, 
+        json=registro,            
+        timeout=10,
+    )
+    resposta.raise_for_status()   
+    return chave
 
 # PASSO 6 - Loop
 def main():
@@ -157,7 +177,12 @@ def main():
                 registro = gerar_registro_limpo(random.choice(ids_farm))
                 if random.random() < DIRTY_RATE:
                     registro = sujar_registro(registro)
+
+                if LAMBDA_ENDPOINT:
+                    chave = enviar_para_lambda(registro)
+                    
                 chave = salvar_no_bucket(s3, registro, use_local=use_local, local_dir=LOCAL_BUCKET_DIR)
+                # response = requests.post(LAMBDA_ENDPOINT, params={'filename': 'relatorio_json.json'}, json=registro, headers={'Content-Type': 'application/json'})
                 print("gravado:", chave)
             except Exception as erro: 
                 print("erro:", erro)

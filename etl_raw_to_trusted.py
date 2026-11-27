@@ -101,7 +101,8 @@ def limpar(registro):
 
 
 if __name__ == "__main__":
-    if not BUCKET_SILVER:
+    # Only require a remote target bucket when not running in local mode.
+    if not BUCKET_SILVER and not use_local:
         raise RuntimeError("BUCKET_SILVER / BUCKET_TRUSTED não configurado. Defina a variável de ambiente.")
 
     chaves = listar_chaves(BUCKET_BRONZE or BUCKET_LOCAL_DIR, "medicoes/")

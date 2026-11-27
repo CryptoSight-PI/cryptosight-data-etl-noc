@@ -14,8 +14,14 @@ O orquestrador usa subprocess para executar cada etapa como um script separado.
 import os
 import sys
 import subprocess
+from dotenv import load_dotenv, find_dotenv
 
-DEFAULT_EVENTS = 5
+# Load variables from a .env file if present so the orchestrator picks up
+# bucket names and AWS creds when the user keeps them in .env instead of
+# exporting in the shell.
+load_dotenv(find_dotenv())
+
+DEFAULT_EVENTS = 0  # 0 => run generator forever
 
 
 def run_step(cmd, env=None):
@@ -68,16 +74,41 @@ def main():
     env.pop("S3_ENDPOINT", None)
     env.pop("LOCALSTACK_HOSTNAME", None)
 
-    # 1) generator: network_collector.py
-    run_step([sys.executable, "network_collector.py"], env=env)
+    # 1) generator: start network_collector as a background process and keep it running
+    gen_cmd = [sys.executable, "network_collector.py"]
+    # ensure generator runs forever (NUM_EVENTS=0)
+    env_gen = env.copy()
+    env_gen["NUM_EVENTS"] = str(0)
+    print(f"-> Iniciando gerador em background: {' '.join(gen_cmd)}")
+    gen_proc = subprocess.Popen(gen_cmd, env=env_gen)
 
-    # 2) ETL raw -> trusted
-    run_step([sys.executable, "etl_raw_to_trusted.py"], env=env)
+    try:
+        # Continuously run the ETL steps in a loop so new data is processed as it arrives.
+        while True:
+            # ETL raw -> trusted
+            try:
+                run_step([sys.executable, "etl_raw_to_trusted.py"], env=env)
+            except Exception:
+                # log and continue; next loop will retry
+                pass
 
-    # 3) ETL trusted -> curated
-    run_step([sys.executable, "etl_trusted_to_curated.py"], env=env)
+            # ETL trusted -> curated
+            try:
+                run_step([sys.executable, "etl_trusted_to_curated.py"], env=env)
+            except Exception:
+                pass
 
-    print("Pipeline finalizada com sucesso.")
+            # small sleep to avoid tight loop; tuned for near-real-time
+            time.sleep(5)
+    except KeyboardInterrupt:
+        print("Encerrando pipeline...")
+    finally:
+        try:
+            gen_proc.terminate()
+        except Exception:
+            pass
+        gen_proc.wait()
+        print("Pipeline finalizada.")
 
 
 if __name__ == "__main__":

@@ -195,7 +195,8 @@ def inserir_no_db(registro):
 
 
 if __name__ == "__main__":
-    if not BUCKET_CURATED:
+    # Only require a remote curated bucket when not running in local mode.
+    if not BUCKET_CURATED and not use_local:
         raise RuntimeError("BUCKET_CURATED / BUCKET_GOLD não configurado. Defina a variável de ambiente.")
 
     chaves = listar_chaves_trusted("medicoes/")
