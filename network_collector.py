@@ -38,7 +38,7 @@ NUM_EVENTS = int(os.getenv("NUM_EVENTS", "0"))
 LOCAL_BUCKET_DIR = os.getenv("LOCAL_BUCKET_DIR", "./bucket_raw")
 
 DIRTY_RATE = float(os.getenv("DIRTY_RATE", "0.2")) 
-INTERVALO = float(os.getenv("INTERVALO_SEGUNDOS", "1"))  
+INTERVALO = float(os.getenv("INTERVALO_SEGUNDOS", "60"))  
 
 CAMPOS_LATENCIA = ["latencia_pool", "latencia_dns", "latencia_gateway"]
 
@@ -141,18 +141,28 @@ def enviar_para_lambda(registro):
 def main():
     # validação das variáveis de ambiente mais comuns para falhas óbvias
     # BUCKET_RAW is optional: if missing we fallback to a local directory.
-    obrigatorios = {
-        "DB_HOST": DB_HOST,
-        "DB_USER": DB_USER,
-        "DB_NAME": DB_NAME,
-        "DB_PASSWORD": DB_PASSWORD,
-    }
-    faltando = [k for k, v in obrigatorios.items() if not v]
-    if faltando:
-        raise RuntimeError(
-            "Variáveis de ambiente faltando ou vazias: " + ", ".join(faltando)
-        )
-    ids_farm = buscar_ids_farm()
+    enable_db = os.getenv("ENABLE_DB", "false").lower() == "true"
+
+    if enable_db:
+        obrigatorios = {
+            "DB_HOST": DB_HOST,
+            "DB_USER": DB_USER,
+            "DB_NAME": DB_NAME,
+            "DB_PASSWORD": DB_PASSWORD,
+        }
+        faltando = [k for k, v in obrigatorios.items() if not v]
+        if faltando:
+            raise RuntimeError(
+                "Variáveis de ambiente faltando ou vazias: " + ", ".join(faltando)
+            )
+        ids_farm = buscar_ids_farm()
+    else:
+        # running without DB: accept FARM_IDS comma-separated or fallback to a single id
+        farm_ids_env = os.getenv("FARM_IDS")
+        if farm_ids_env:
+            ids_farm = [int(x.strip()) for x in farm_ids_env.split(",") if x.strip()]
+        else:
+            ids_farm = [1]
 
     use_local = not BUCKET_RAW
     destino = LOCAL_BUCKET_DIR if use_local else BUCKET_RAW

@@ -1,0 +1,15 @@
+--- run 1 ---
+223 arquivos no trusted
+inserido no DB id_farm= 1
+skip gravar s3: object already exists: medicoes/ano=2026/mes=11/dia=27/034056_25c099bd.json
+promovido p/ curated: medicoes/ano=2026/mes=11/dia=27/034056_25c099bd.json
+--- run 2 ---
+223 arquivos no trusted
+inserido no DB id_farm= 1
+skip gravar s3: object already exists: medicoes/ano=2026/mes=11/dia=27/034056_25c099bd.json
+promovido p/ curated: medicoes/ano=2026/mes=11/dia=27/034056_25c099bd.json
+--- run 3 ---
+223 arquivos no trusted
+inserido no DB id_farm= 1
+skip gravar s3: object already exists: medicoes/ano=2026/mes=11/dia=27/034056_25c099bd.json
+promovido p/ curated: medicoes/ano=2026/mes=11/dia=27/034056_25c099bd.json

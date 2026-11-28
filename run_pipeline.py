@@ -14,12 +14,50 @@ O orquestrador usa subprocess para executar cada etapa como um script separado.
 import os
 import sys
 import subprocess
-from dotenv import load_dotenv, find_dotenv
+import time
+try:
+    # prefer python-dotenv when available
+    from dotenv import load_dotenv, find_dotenv
 
-# Load variables from a .env file if present so the orchestrator picks up
-# bucket names and AWS creds when the user keeps them in .env instead of
-# exporting in the shell.
-load_dotenv(find_dotenv())
+    # Load variables from a .env file if present so the orchestrator picks up
+    # bucket names and AWS creds when the user keeps them in .env instead of
+    # exporting in the shell.
+    load_dotenv(find_dotenv())
+except ModuleNotFoundError:
+    # Lightweight fallback so users without python-dotenv can still run the
+    # orchestrator. This mirrors load_dotenv's default behaviour: load keys
+    # from the closest .env file without overriding existing environment vars.
+    def _find_dotenv_manual():
+        p = os.getcwd()
+        while True:
+            candidate = os.path.join(p, ".env")
+            if os.path.exists(candidate):
+                return candidate
+            parent = os.path.dirname(p)
+            if parent == p:
+                return None
+            p = parent
+
+    env_path = _find_dotenv_manual()
+    if env_path:
+        with open(env_path, "r") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                val = val.strip()
+                # strip optional surrounding quotes
+                if (val.startswith('"') and val.endswith('"')) or (
+                    val.startswith("'") and val.endswith("'")
+                ):
+                    val = val[1:-1]
+                # don't override existing environment variables
+                if key not in os.environ:
+                    os.environ[key] = val
 
 DEFAULT_EVENTS = 0  # 0 => run generator forever
 
@@ -74,41 +112,57 @@ def main():
     env.pop("S3_ENDPOINT", None)
     env.pop("LOCALSTACK_HOSTNAME", None)
 
-    # 1) generator: start network_collector as a background process and keep it running
-    gen_cmd = [sys.executable, "network_collector.py"]
-    # ensure generator runs forever (NUM_EVENTS=0)
-    env_gen = env.copy()
-    env_gen["NUM_EVENTS"] = str(0)
-    print(f"-> Iniciando gerador em background: {' '.join(gen_cmd)}")
-    gen_proc = subprocess.Popen(gen_cmd, env=env_gen)
+    # Run pipeline once every PIPELINE_INTERVAL_SECONDS (default 60s).
+    # For each iteration: run generator for a single event (NUM_EVENTS=1), then
+    # run ETL raw->trusted and trusted->curated. If an ETL step fails, retry
+    # until it succeeds. After all steps succeed, wait the remaining time until
+    # the next interval boundary.
+    interval = int(os.getenv("PIPELINE_INTERVAL_SECONDS", "60"))
 
+    print(f"-> Executando pipeline a cada {interval}s")
     try:
-        # Continuously run the ETL steps in a loop so new data is processed as it arrives.
         while True:
-            # ETL raw -> trusted
-            try:
-                run_step([sys.executable, "etl_raw_to_trusted.py"], env=env)
-            except Exception:
-                # log and continue; next loop will retry
-                pass
+            start = time.time()
 
-            # ETL trusted -> curated
+            # 1) generator: run network_collector to emit a fixed number of events (1)
+            gen_cmd = [sys.executable, "network_collector.py"]
+            env_gen = env.copy()
+            env_gen["NUM_EVENTS"] = str(1)
+            print(f"-> Gerando evento: {' '.join(gen_cmd)}")
             try:
-                run_step([sys.executable, "etl_trusted_to_curated.py"], env=env)
+                run_step(gen_cmd, env=env_gen)
             except Exception:
-                pass
+                # generator failure should not block the pipeline; log and continue to ETL
+                print("gerador falhou; continuando para ETL")
 
-            # small sleep to avoid tight loop; tuned for near-real-time
-            time.sleep(5)
+            # 2) ETL raw -> trusted: retry until success
+            while True:
+                try:
+                    run_step([sys.executable, "etl_raw_to_trusted.py"], env=env)
+                    break
+                except Exception:
+                    print("etl_raw_to_trusted falhou; retrying in 5s...")
+                    time.sleep(5)
+
+            # 3) ETL trusted -> curated: retry until success
+            while True:
+                try:
+                    run_step([sys.executable, "etl_trusted_to_curated.py"], env=env)
+                    break
+                except Exception:
+                    print("etl_trusted_to_curated falhou; retrying in 5s...")
+                    time.sleep(5)
+
+            elapsed = time.time() - start
+            to_sleep = interval - elapsed
+            if to_sleep > 0:
+                print(f"Ciclo concluído em {elapsed:.1f}s; dormindo {to_sleep:.1f}s até próximo minuto")
+                time.sleep(to_sleep)
+            else:
+                print(f"Ciclo demorou {elapsed:.1f}s (> {interval}s); iniciando próximo ciclo imediatamente")
     except KeyboardInterrupt:
         print("Encerrando pipeline...")
-    finally:
-        try:
-            gen_proc.terminate()
-        except Exception:
-            pass
-        gen_proc.wait()
-        print("Pipeline finalizada.")
+    print("Pipeline finalizada.")
 
 
 if __name__ == "__main__":

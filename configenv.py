@@ -1,7 +1,27 @@
-import boto3
 import os
-from dotenv import load_dotenv, find_dotenv
-import mysql.connector
+
+# Provide a clear, actionable error if required dependencies are missing.
+missing = []
+try:
+    import boto3
+except ModuleNotFoundError:
+    missing.append("boto3")
+try:
+    from dotenv import load_dotenv, find_dotenv
+except ModuleNotFoundError:
+    missing.append("python-dotenv")
+try:
+    import mysql.connector
+except ModuleNotFoundError:
+    missing.append("mysql-connector-python")
+
+if missing:
+    print(
+        "Dependências faltando: {}.\nInstale com: pip install -r requirements.txt".format(
+            ", ".join(missing)
+        )
+    )
+    raise SystemExit(1)
 
 load_dotenv(find_dotenv())
 

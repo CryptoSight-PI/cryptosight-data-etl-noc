@@ -22,7 +22,10 @@ BUCKET_TRUSTED = os.environ.get("BUCKET_TRUSTED") or os.environ.get("BUCKET_SILV
 BUCKET_CURATED = os.environ.get("BUCKET_CURATED") or os.environ.get("BUCKET_GOLD")
 S3_ENDPOINT = os.environ.get("S3_ENDPOINT")
 LOCAL_BUCKET_DIR = os.environ.get("LOCAL_BUCKET_DIR", "./bucket_raw")
-ENABLE_DB = os.environ.get("ENABLE_DB", "true").lower() in ("1", "true", "yes")
+# Force DB inserts enabled by default to ensure records are written unless
+# the code is explicitly changed. This avoids depending on the caller to set
+# ENABLE_DB in the process environment.
+ENABLE_DB = True
 
 use_local = not BUCKET_TRUSTED
 
@@ -211,11 +214,19 @@ if __name__ == "__main__":
 
         registro = normalizar_registro(registro)
 
-        try:
-            gravar_json(BUCKET_CURATED, chave, registro)
-            print("promovido p/ curated:", chave)
-        except Exception as e:
-            print("falha gravando curated:", chave, e)
-
-        # Tenta inserir no banco (não obrigatório)
+    # First, attempt to insert the normalized record into the DB so the
+    # database reflects the curated (gold) view as soon as possible. Do this
+    # before writing to the curated bucket; failures do not stop the promotion
+    # to curated — we want the S3 write to continue even if DB is unavailable.
+    try:
         inserir_no_db(registro)
+    except Exception as e:
+        # inserir_no_db already logs DB errors, but guard here to ensure a
+        # failure doesn't interrupt the rest of the loop.
+        print("unexpected error during DB insert:", e)
+
+    try:
+        gravar_json(BUCKET_CURATED, chave, registro)
+        print("promovido p/ curated:", chave)
+    except Exception as e:
+        print("falha gravando curated:", chave, e)
