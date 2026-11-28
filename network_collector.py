@@ -164,6 +164,10 @@ def main():
         else:
             ids_farm = [1]
 
+    # control behavior between events when NUM_EVENTS > 0
+    sleep_between = os.getenv("SLEEP_BETWEEN_EVENTS", "true").lower() == "true"
+    generate_per_farm = os.getenv("GENERATE_PER_FARM", "false").lower() == "true"
+
     use_local = not BUCKET_RAW
     destino = LOCAL_BUCKET_DIR if use_local else BUCKET_RAW
     origem_descr = f"diretório local '{destino}'" if use_local else f"bucket '{destino}'"
@@ -184,24 +188,38 @@ def main():
         limit = NUM_EVENTS if NUM_EVENTS > 0 else None
         while True:
             try:
-                registro = gerar_registro_limpo(random.choice(ids_farm))
-                if random.random() < DIRTY_RATE:
-                    registro = sujar_registro(registro)
+                # If requested, generate one record per farm (useful for batch runs)
+                if limit is not None and generate_per_farm:
+                    for id_farm in ids_farm:
+                        registro = gerar_registro_limpo(id_farm)
+                        if random.random() < DIRTY_RATE:
+                            registro = sujar_registro(registro)
+                        if LAMBDA_ENDPOINT:
+                            enviar_para_lambda(registro)
+                        chave = salvar_no_bucket(s3, registro, use_local=use_local, local_dir=LOCAL_BUCKET_DIR)
+                        print("gravado:", chave)
+                        count += 1
+                    # if we generated per farm, we've completed the requested events
+                else:
+                    registro = gerar_registro_limpo(random.choice(ids_farm))
+                    if random.random() < DIRTY_RATE:
+                        registro = sujar_registro(registro)
 
-                if LAMBDA_ENDPOINT:
-                    chave = enviar_para_lambda(registro)
-                    
-                chave = salvar_no_bucket(s3, registro, use_local=use_local, local_dir=LOCAL_BUCKET_DIR)
-                # response = requests.post(LAMBDA_ENDPOINT, params={'filename': 'relatorio_json.json'}, json=registro, headers={'Content-Type': 'application/json'})
-                print("gravado:", chave)
+                    if LAMBDA_ENDPOINT:
+                        enviar_para_lambda(registro)
+
+                    chave = salvar_no_bucket(s3, registro, use_local=use_local, local_dir=LOCAL_BUCKET_DIR)
+                    print("gravado:", chave)
+                    count += 1
             except Exception as erro: 
                 print("erro:", erro)
 
-            count += 1
             if limit is not None and count >= limit:
                 break
 
-            time.sleep(INTERVALO)
+            # sleep between events only when explicitly requested or when running forever
+            if sleep_between or limit is None:
+                time.sleep(INTERVALO)
     except KeyboardInterrupt:
         print("Encerrado.")
 

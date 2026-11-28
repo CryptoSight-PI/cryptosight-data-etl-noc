@@ -121,18 +121,36 @@ def main():
 
     print(f"-> Executando pipeline a cada {interval}s")
     try:
+        remaining = events if events and events > 0 else None
         while True:
             start = time.time()
 
-            # 1) generator: run network_collector to emit a fixed number of events (1)
+            # 1) generator: run network_collector to emit a burst of events.
             gen_cmd = [sys.executable, "network_collector.py"]
             env_gen = env.copy()
-            env_gen["NUM_EVENTS"] = str(1)
-            print(f"-> Gerando evento: {' '.join(gen_cmd)}")
+
+            batch_events = os.getenv("BATCH_EVENTS")
+            # support special value "ALL" to generate one record per farm
+            if batch_events and batch_events.upper() == "ALL":
+                env_gen["GENERATE_PER_FARM"] = "true"
+                # If FARM_IDS not provided, enable DB so the generator can read farms
+                if "FARM_IDS" not in env_gen:
+                    env_gen["ENABLE_DB"] = "true"
+            else:
+                # numeric batch size (default 1)
+                try:
+                    n = int(batch_events) if batch_events else 1
+                except Exception:
+                    n = 1
+                env_gen["NUM_EVENTS"] = str(n)
+
+            # don't sleep between events during batch generation
+            env_gen["SLEEP_BETWEEN_EVENTS"] = "false"
+
+            print(f"-> Gerando lote de eventos: {' '.join(gen_cmd)} (env NUM_EVENTS={env_gen.get('NUM_EVENTS')} GENERATE_PER_FARM={env_gen.get('GENERATE_PER_FARM')})")
             try:
                 run_step(gen_cmd, env=env_gen)
             except Exception:
-                # generator failure should not block the pipeline; log and continue to ETL
                 print("gerador falhou; continuando para ETL")
 
             # 2) ETL raw -> trusted: retry until success
@@ -152,6 +170,12 @@ def main():
                 except Exception:
                     print("etl_trusted_to_curated falhou; retrying in 5s...")
                     time.sleep(5)
+
+            if remaining is not None:
+                remaining -= 1
+                if remaining <= 0:
+                    print("Executado o número solicitado de ciclos. Encerrando.")
+                    break
 
             elapsed = time.time() - start
             to_sleep = interval - elapsed
