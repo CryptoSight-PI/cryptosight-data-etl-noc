@@ -95,6 +95,8 @@ def gravar_json(bucket, chave, dados):
         return
     except Exception:
         # head_object will raise if not found; continue to put
+        # object does not exist or head failed; continue to upload
+        # (we don't print here to avoid noisy output for normal flows)
         pass
 
     # write to a temporary file and use upload_file (follows your example pattern)
@@ -105,6 +107,7 @@ def gravar_json(bucket, chave, dados):
             json.dump(dados, tf, ensure_ascii=False)
         # upload_file uses the file on disk and the client's credentials/region
         s3.upload_file(tmp, bucket, chave)
+        print("s3 upload OK:", bucket, chave)
     finally:
         try:
             if tmp and os.path.exists(tmp):
@@ -214,19 +217,19 @@ if __name__ == "__main__":
 
         registro = normalizar_registro(registro)
 
-    # First, attempt to insert the normalized record into the DB so the
-    # database reflects the curated (gold) view as soon as possible. Do this
-    # before writing to the curated bucket; failures do not stop the promotion
-    # to curated — we want the S3 write to continue even if DB is unavailable.
-    try:
-        inserir_no_db(registro)
-    except Exception as e:
-        # inserir_no_db already logs DB errors, but guard here to ensure a
-        # failure doesn't interrupt the rest of the loop.
-        print("unexpected error during DB insert:", e)
+        # First, attempt to insert the normalized record into the DB so the
+        # database reflects the curated (gold) view as soon as possible. Do this
+        # before writing to the curated bucket; failures do not stop the promotion
+        # to curated — we want the S3 write to continue even if DB is unavailable.
+        try:
+            inserir_no_db(registro)
+        except Exception as e:
+            # inserir_no_db already logs DB errors, but guard here to ensure a
+            # failure doesn't interrupt the rest of the loop.
+            print("unexpected error during DB insert:", e)
 
-    try:
-        gravar_json(BUCKET_CURATED, chave, registro)
-        print("promovido p/ curated:", chave)
-    except Exception as e:
-        print("falha gravando curated:", chave, e)
+        try:
+            gravar_json(BUCKET_CURATED, chave, registro)
+            print("promovido p/ curated:", chave)
+        except Exception as e:
+            print("falha gravando curated:", chave, e)

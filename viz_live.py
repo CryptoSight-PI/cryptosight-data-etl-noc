@@ -5,7 +5,12 @@
 import os
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+try:
+    from zoneinfo import ZoneInfo
+    _LOCAL_TZ = ZoneInfo("America/Sao_Paulo")
+except Exception:
+    _LOCAL_TZ = timezone(timedelta(hours=-3))
 import threading
 
 import matplotlib.pyplot as plt
@@ -72,10 +77,26 @@ def parse_ts(s):
     if not s:
         return None
     try:
-        return datetime.fromisoformat(s.rstrip("Z"))
+        # Parse ISO timestamps. If timestamp ends with 'Z' it's UTC — convert
+        # to local timezone (America/Sao_Paulo) for display. Return a naive
+        # datetime in local time because matplotlib expects naive datetimes
+        # in the local timezone.
+        if s.endswith("Z"):
+            # make aware UTC
+            utc_dt = datetime.fromisoformat(s.rstrip("Z")).replace(tzinfo=timezone.utc)
+            local_dt = utc_dt.astimezone(_LOCAL_TZ)
+            return local_dt.replace(tzinfo=None)
+        # otherwise try fromisoformat which may include offset; if aware, convert
+        parsed = datetime.fromisoformat(s)
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(_LOCAL_TZ).replace(tzinfo=None)
+        return parsed
     except Exception:
         try:
-            return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ")
+            # fallback for strict Z-formatted strings
+            dt = datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ")
+            dt = dt.replace(tzinfo=timezone.utc).astimezone(_LOCAL_TZ).replace(tzinfo=None)
+            return dt
         except Exception:
             return None
 

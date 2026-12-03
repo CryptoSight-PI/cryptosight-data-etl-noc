@@ -85,6 +85,8 @@ def gravar_json(bucket, chave, dados):
         Body=json.dumps(dados).encode("utf-8"),
         ContentType="application/json",
     )
+    # boto3 put_object does not raise on 200; print a concise confirmation
+    print("s3 put_object OK:", bucket, chave)
 
 
 def limpar(registro):

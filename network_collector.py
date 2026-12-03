@@ -50,12 +50,15 @@ def buscar_ids_farm():
     )
     try:
         with conexao.cursor() as cursor:
-            cursor.execute("SELECT id FROM farm") 
+            cursor.execute("SELECT id FROM farm")
             linhas = cursor.fetchall()  # lista de tuplas: [(25,), (26,)]
     finally:
         conexao.close() 
 
-    return [linha[0] for linha in linhas]  
+    # normalize to unique, sorted integers to avoid duplicates/strings
+    ids = sorted({int(l[0]) for l in linhas})
+    print("buscar_ids_farm -> ids lidos:", ids)
+    return ids
 
 
 # PASSO 3 - Gerar um registro limpo (aleatório, menos id_farm)
@@ -166,12 +169,14 @@ def main():
 
     # control behavior between events when NUM_EVENTS > 0
     sleep_between = os.getenv("SLEEP_BETWEEN_EVENTS", "true").lower() == "true"
-    generate_per_farm = os.getenv("GENERATE_PER_FARM", "false").lower() == "true"
+    # Force generating one random record per farm each cycle by default.
+    generate_per_farm = True
 
     use_local = not BUCKET_RAW
     destino = LOCAL_BUCKET_DIR if use_local else BUCKET_RAW
     origem_descr = f"diretório local '{destino}'" if use_local else f"bucket '{destino}'"
     print(f"{len(ids_farm)} farms carregadas. Gravando em {origem_descr}...")
+    print("gerador: gerar 1 registro ALEATÓRIO por farm por ciclo (generate_per_farm=", generate_per_farm, ")")
 
     # create s3 client using region_name when provided; ignore custom endpoint unless explicitly set
     if use_local:
@@ -188,18 +193,25 @@ def main():
         limit = NUM_EVENTS if NUM_EVENTS > 0 else None
         while True:
             try:
-                # If requested, generate one record per farm (useful for batch runs)
-                if limit is not None and generate_per_farm:
+                # Generate one random record per farm every cycle (random values, fixed farm list)
+                if generate_per_farm:
                     for id_farm in ids_farm:
                         registro = gerar_registro_limpo(id_farm)
                         if random.random() < DIRTY_RATE:
                             registro = sujar_registro(registro)
+
                         if LAMBDA_ENDPOINT:
-                            enviar_para_lambda(registro)
-                        chave = salvar_no_bucket(s3, registro, use_local=use_local, local_dir=LOCAL_BUCKET_DIR)
-                        print("gravado:", chave)
+                            try:
+                                enviar_para_lambda(registro)
+                            except Exception as e:
+                                print("lambda falhou para farm", id_farm, e)
+
+                        try:
+                            chave = salvar_no_bucket(s3, registro, use_local=use_local, local_dir=LOCAL_BUCKET_DIR)
+                            print("gravado:", chave, "para farm", id_farm)
+                        except Exception as e:
+                            print("falha gravando para farm", id_farm, e)
                         count += 1
-                    # if we generated per farm, we've completed the requested events
                 else:
                     registro = gerar_registro_limpo(random.choice(ids_farm))
                     if random.random() < DIRTY_RATE:
