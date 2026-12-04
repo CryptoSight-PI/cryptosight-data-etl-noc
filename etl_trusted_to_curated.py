@@ -162,7 +162,7 @@ def inserir_no_db(registro):
     try:
         cur = conn.cursor()
         sql = (
-            "INSERT INTO medicao_rede (id_farm, latencia_pool, latencia_dns, latencia_gateway, timestamp_medicao)"
+            "INSERT INTO medicao_latencia_pool (id_farm, latencia_pool, latencia_dns, latencia_gateway, timestamp_medicao)"
             " VALUES (%s, %s, %s, %s, %s)"
         )
 
